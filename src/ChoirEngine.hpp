@@ -17,6 +17,7 @@
 // thread's; the screen reads the mouths back from atomics.
 #pragma once
 
+#include "FastRam.hpp"
 #include "crosspad/audio/IAudioNode.hpp"
 
 #include "ChoirTables.hpp"
@@ -61,6 +62,10 @@ public:
     /// The notes the four parts were last sent to.
     int partMidi(int p) const { return partMidi_[p].load(std::memory_order_relaxed); }
 
+    /// Gives the memory back. Only once no render can still be inside (some
+    /// blocks after detach()); onPrepare() takes it again.
+    void unload();
+
     // ── IAudioNode ─────────────────────────────────────────────────────────
     void process(const float* in, float* out, uint32_t frames) override;
     void onPrepare(uint32_t maxFrames, uint32_t sampleRate) override;
@@ -82,7 +87,7 @@ private:
     std::atomic<int> chordPad_{-1}, bassPad_{-1};
     std::atomic<int> partMidi_[kParts];
 
-    std::unique_ptr<Impl> d_;
+    FastPtr<Impl> d_;
 };
 
 } // namespace choir

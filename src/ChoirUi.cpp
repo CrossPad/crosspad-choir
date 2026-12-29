@@ -260,10 +260,10 @@ lv_obj_t* uiCreate(lv_obj_t* parent, const UiEvents& ev)
     lv_obj_align(U.left, LV_ALIGN_TOP_LEFT, 10, 12);
     U.right = label(U.root, &lv_font_montserrat_16, kDim);
     lv_obj_align(U.right, LV_ALIGN_TOP_RIGHT, -10, 12);
-    U.mid = label(U.root, &lv_font_montserrat_30, kInk);
+    U.mid = label(U.root, &lv_font_montserrat_24, kInk);
     lv_obj_align(U.mid, LV_ALIGN_TOP_MID, 0, 4);
     for (int i = 0; i < kVowels; ++i) {
-        U.letter[i] = label(U.root, &lv_font_montserrat_30, kColor[i]);
+        U.letter[i] = label(U.root, &lv_font_montserrat_24, kColor[i]);
         lv_label_set_text(U.letter[i], kVowelName[i]);
         lv_obj_align(U.letter[i], LV_ALIGN_TOP_MID, (i - 2) * 64, 2);
         show(U.letter[i], false);

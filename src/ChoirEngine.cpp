@@ -13,7 +13,7 @@ namespace choir {
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
-constexpr int kTick = 16;              // half-rate samples a control step: 0.73 ms at 44.1 kHz
+constexpr int kTick = 32;              // half-rate samples a control step: 1.45 ms at 44.1 kHz, the board's block
 constexpr int kSingers = 24;
 constexpr int kChoirSingers = 12;      // slots 0..11: part * 3 + k; 12..23: the solo notes'
 constexpr int kTable = 1024;
@@ -21,6 +21,7 @@ constexpr int kTables = 10;            // half an octave each, from MIDI 36 up
 constexpr int kHarm = 24;              // harmonics the loudness estimate looks at
 constexpr float kAir = 0.05f;          // past the filters: the breath above the formants
 constexpr float kDen = 1e-18f;
+constexpr float kFine = 4096.0f;       // the source tables' steps to 1; their peak stays under 8
 
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -87,8 +88,8 @@ struct Singer {
     float tilt = 0.3f, breath = 0;
     float amp = 0, ampStep = 0;
     float gl = 0, gr = 0;
-    const float* tab = nullptr;
-    const float* tabOld = nullptr;
+    const int16_t* tab = nullptr;
+    const int16_t* tabOld = nullptr;
 
     // Who they are; drawn once.
     float pan = 0, cents = 0, throat = 1, throat2 = 1, react = 0, vibRate = 1, vibPhase = 0;
@@ -120,6 +121,7 @@ struct Group {
     float age = 0, off = 10.0f;        // s since the hit / since the release
     uint16_t hits = 0;
     int n = 0;
+    bool moves = false;                // the vowel is on its way
 };
 
 /// The hall: eight lines, a Hadamard mix, a one-pole in each.
@@ -159,49 +161,75 @@ struct Hall {
     {
         for (int i = 0; i < kN; ++i) g[i] = exp2fast(-9.9657843f * (float)len[i] / (sec * sr)) * 0.35355339f;
     }
-    float diffuse(int i, float x)
+    void diffuse(int i, float* x)
     {
         float* m = ap.get() + i * kAp;
-        const float d = m[apPos[i]];
-        const float v = x - 0.6f * d;
-        m[apPos[i]] = v;
-        if (++apPos[i] >= apLen[i]) apPos[i] = 0;
-        return d + 0.6f * v;
-    }
-    void tick(float inL, float inR, float& outL, float& outR)
-    {
-        inL = diffuse(1, diffuse(0, inL));
-        inR = diffuse(3, diffuse(2, inR));
-        float v[kN];
-        for (int i = 0; i < kN; ++i) {
-            const float r = mem[i * kMax + pos[i]];
-            lp[i] += damp * (r - lp[i]);
-            v[i] = lp[i];
+        int at = apPos[i];
+        const int end = apLen[i];
+        for (int n = 0; n < kTick; ++n) {
+            const float d = m[at], v = x[n] - 0.6f * d;
+            m[at] = v;
+            if (++at >= end) at = 0;
+            x[n] = d + 0.6f * v;
         }
-        outL = v[0] - v[2] + v[4] - v[6];
-        outR = v[1] - v[3] + v[5] - v[7];
+        apPos[i] = at;
+    }
+    /// A tick, a line at a time: every line is longer than one. @p in is used up.
+    void run(float* inL, float* inR, float* outL, float* outR)
+    {
+        diffuse(0, inL);
+        diffuse(1, inL);
+        diffuse(2, inR);
+        diffuse(3, inR);
+        float v[kN][kTick];
+        for (int i = 0; i < kN; ++i) {
+            const float* m = mem.get() + i * kMax;
+            int at = pos[i];
+            float z = lp[i];
+            for (int n = 0; n < kTick; ++n) {
+                z += damp * (m[at] - z);
+                v[i][n] = z;
+                if (++at >= len[i]) at = 0;
+            }
+            lp[i] = z;
+        }
+        for (int n = 0; n < kTick; ++n) {
+            outL[n] = v[0][n] - v[2][n] + v[4][n] - v[6][n];
+            outR[n] = v[1][n] - v[3][n] + v[5][n] - v[7][n];
+        }
         for (int h = 1; h < kN; h <<= 1) {
             for (int i = 0; i < kN; i += h << 1) {
                 for (int j = i; j < i + h; ++j) {
-                    const float a = v[j], c = v[j + h];
-                    v[j] = a + c;
-                    v[j + h] = a - c;
+                    float *a = v[j], *b = v[j + h];
+                    for (int n = 0; n < kTick; ++n) {
+                        const float x = a[n], y = b[n];
+                        a[n] = x + y;
+                        b[n] = x - y;
+                    }
                 }
             }
         }
         for (int i = 0; i < kN; ++i) {
-            mem[i * kMax + pos[i]] = v[i] * g[i] + ((i & 1) ? inR : inL) + kDen;
-            if (++pos[i] >= len[i]) pos[i] = 0;
+            float* m = mem.get() + i * kMax;
+            const float* in = (i & 1) ? inR : inL;
+            const float k = g[i];
+            int at = pos[i];
+            for (int n = 0; n < kTick; ++n) {
+                m[at] = v[i][n] * k + in[n] + kDen;
+                if (++at >= len[i]) at = 0;
+            }
+            pos[i] = at;
         }
     }
 };
 
-/// Two samples out for one in: a half-band filter, 16 taps on the odd phase.
+/// Two samples out for one in, a block at a time: a half-band filter, 16 taps
+/// on the odd phase.
+template <int N>
 struct Up2 {
-    static constexpr int kPairs = 8;
-    float h[2 * kPairs] = {};          // the last 16, h[pos] the newest
+    static constexpr int kPairs = 8, kPast = 2 * kPairs - 1;
+    float h[kPast + N] = {};           // the last 15, then the block
     float c[kPairs] = {};
-    int pos = 0;
     void init()
     {
         std::memset(h, 0, sizeof h);
@@ -214,14 +242,24 @@ struct Up2 {
         }
         for (float& v : c) v /= sum;
     }
-    void push(float x, float& o0, float& o1)
+    /// The block is in h + kPast; every other float of @p out, from the first.
+    void run(float* out)
     {
-        pos = (pos + 1) & 15;
-        h[pos] = x;
-        o0 = h[(pos - kPairs) & 15];
-        float s = 0;
-        for (int j = 0; j < kPairs; ++j) s += c[j] * (h[(pos - kPairs + 1 + j) & 15] + h[(pos - kPairs - j) & 15]);
-        o1 = s;
+        const float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5], c6 = c[6], c7 = c[7];
+        const float* m = h + kPast - kPairs;
+        for (int i = 0; i < N; ++i, ++m, out += 4) {
+            out[0] = m[0];
+            float s = c0 * (m[1] + m[0]);
+            s += c1 * (m[2] + m[-1]);
+            s += c2 * (m[3] + m[-2]);
+            s += c3 * (m[4] + m[-3]);
+            s += c4 * (m[5] + m[-4]);
+            s += c5 * (m[6] + m[-5]);
+            s += c6 * (m[7] + m[-6]);
+            s += c7 * (m[8] + m[-7]);
+            out[2] = s;
+        }
+        std::memmove(h, h + N, kPast * sizeof(float));
     }
 };
 
@@ -232,17 +270,17 @@ struct ChoirEngine::Impl {
     ChoirEngine& e;
     float sr = 22050, dt = kTick / 22050.0f;
 
-    float table[kTables][kTable + 1];
+    int16_t table[kTables][kTable + 1];   // 16 bits: all ten fit the board's internal RAM
     float harm[kHarm + 1];             // the source's harmonics, RMS 1 together
     float lowA[kVowels][kFormants], highA[kVowels][kFormants];   // the filters' gains
 
     Singer s[kSingers];
     Group g[kGroups];
     Hall hall;
-    Up2 upL, upR;
+    Up2<kTick> upL, upR;
     Rng rng;
 
-    float noise[256] = {};
+    float noise[256 + kTick] = {};     // a ring, its start repeated past its end
     int noisePos = 0;
 
     uint32_t seen[16] = {};
@@ -314,8 +352,8 @@ struct ChoirEngine::Impl {
     {
         static constexpr int kMaxH = 160;
         std::unique_ptr<float[]> re(new (std::nothrow) float[kMaxH + 1]()), im(new (std::nothrow) float[kMaxH + 1]());
-        std::unique_ptr<float[]> sine(new (std::nothrow) float[kTable]);
-        if (!re || !im || !sine) return;
+        std::unique_ptr<float[]> sine(new (std::nothrow) float[kTable]), wave(new (std::nothrow) float[kTable]());
+        if (!re || !im || !sine || !wave) return;
         for (int i = 0; i < kTable; ++i) sine[i] = std::sin(2 * kPi * (float)i / kTable);
         const float tp = 0.42f, tn = 0.20f;
         for (int i = 0; i < kTable; ++i) {
@@ -340,14 +378,13 @@ struct ChoirEngine::Impl {
         for (int l = kTables - 1; l >= 0; --l) {
             const float top = midiHz(36.0f + 6.0f * (float)(l + 1) + 1.0f);
             const int n = std::min(kMaxH, (int)(0.46f * sr / top));
-            if (l == kTables - 1) std::memset(table[l], 0, sizeof table[l]);
-            else std::memcpy(table[l], table[l + 1], sizeof table[l]);
             for (int h = done + 1; h <= n; ++h) {
                 for (int i = 0; i < kTable; ++i) {
-                    table[l][i] += re[h] * sine[(i * h + kTable / 4) & (kTable - 1)] + im[h] * sine[(i * h) & (kTable - 1)];
+                    wave[i] += re[h] * sine[(i * h + kTable / 4) & (kTable - 1)] + im[h] * sine[(i * h) & (kTable - 1)];
                 }
             }
             done = std::max(done, n);
+            for (int i = 0; i < kTable; ++i) table[l][i] = (int16_t)clampf(wave[i] * kFine, -32000.0f, 32000.0f);
             table[l][kTable] = table[l][0];
         }
     }
@@ -616,7 +653,7 @@ struct ChoirEngine::Impl {
 
         const float hw = clampf(e.hall_.load(std::memory_order_relaxed), 0, 1);
         if (hallNow < 0 || std::fabs(hw - hallNow) > 1e-4f) {
-            hallNow = hallNow < 0 ? hw : hallNow + (hw - hallNow) * 0.02f;
+            hallNow = hallNow < 0 ? hw : hallNow + (hw - hallNow) * 0.04f;
             hall.setDecay(0.7f * exp2fast(2.7f * hallNow), sr);
         }
     }
@@ -646,6 +683,7 @@ struct ChoirEngine::Impl {
             const float bloom = q.gate ? clampf((q.age - 0.25f) / 1.6f, 0, 1) : 0;
             const float open = std::min(4.0f, base + 0.35f * bloom);
             const float v = open + (4.0f - open) * p;
+            q.moves = std::fabs(v - q.vowel) > 0.05f;
             q.vowel += (v - q.vowel) * (1.0f - expn(dt / 0.05f));
             const float l = q.loud * (1.0f + 0.12f * bloom) * (1.0f + 0.45f * q.effort);
             q.loudS += (l - q.loudS) * (1.0f - expn(dt / 0.03f));
@@ -657,7 +695,7 @@ struct ChoirEngine::Impl {
             const float want = 0.33f * exp2fast(-0.42f * std::log2(std::max(1.7f, power)));
             norm += (want - norm) * (1.0f - expn(dt / (want < norm ? 0.012f : 0.12f)));
         }
-        wet += (0.10f + 0.62f * hallNow - wet) * 0.02f;
+        wet += (0.10f + 0.62f * hallNow - wet) * 0.04f;
     }
 
     static void vowelAt(float v, float type, float hz[], float bw[], float a[], const Impl& d)
@@ -744,15 +782,15 @@ struct ChoirEngine::Impl {
         q.locus += (locusTo - q.locus) * (1.0f - expn(std::min(1.5f, dt / locusK)));
 
         // ── the small unsteadiness of a person ──
-        if ((q.dice & 63) == 0) q.jitTo = rng.bi() * 0.07f, q.shimTo = rng.bi() * 0.06f;
-        if ((q.dice & 511) == 0) q.wanderTo = rng.bi() * 0.06f;
-        q.jit += (q.jitTo - q.jit) * 0.03f;
-        q.shim += (q.shimTo - q.shim) * 0.03f;
-        q.wander += (q.wanderTo - q.wander) * 0.004f;
+        if ((q.dice & 31) == 0) q.jitTo = rng.bi() * 0.07f, q.shimTo = rng.bi() * 0.06f;
+        if ((q.dice & 255) == 0) q.wanderTo = rng.bi() * 0.06f;
+        q.jit += (q.jitTo - q.jit) * 0.06f;
+        q.shim += (q.shimTo - q.shim) * 0.06f;
+        q.wander += (q.wanderTo - q.wander) * 0.008f;
 
         // ── pitch ──
         q.midi += (q.target - q.midi) * q.glideK;
-        q.scoop *= 0.982f;
+        q.scoop *= 0.964f;
         q.vibAge += dt;
         const float bloom = clampf((q.vibAge - q.vibWait) / 0.9f, 0, 1);
         q.vibPhase += dt * z.vibHz * q.vibRate * (1.0f + q.wander);
@@ -762,15 +800,15 @@ struct ChoirEngine::Impl {
         q.shownMidi = midi;
         const float f0 = midiHz(midi);
         q.inc = (uint32_t)(f0 / sr * 4294967296.0f);
-        const float* tab = table[std::max(0, std::min(kTables - 1, (int)((midi - 36.0f) * (1.0f / 6.0f))))];
+        const int16_t* tab = table[std::max(0, std::min(kTables - 1, (int)((midi - 36.0f) * (1.0f / 6.0f))))];
         if (tab != q.tab) {
             q.tabOld = q.tab;
             q.tab = tab;
         }
 
-        // ── the mouth: every other tick, half the singers each ──
-        const bool look = (q.dice & 31) == 0;
-        if (((tickNo + (uint32_t)idx) & 1) == 0 || look) {
+        // ── the mouth: every tick in a syllable, every other while it moves, else every fourth, the singers in turns ──
+        const bool look = (q.dice & 15) == 0;
+        if (((tickNo + (uint32_t)idx) & (gr.moves ? 1u : 3u)) == 0 || look || q.t < 0.12f) {
             float hz[kFormants], bw[kFormants], a[kFormants];
             const float type = z.type >= 0 ? z.type : clampf((q.midi - 52.0f) * (1.0f / 15.0f), 0, 1);
             const float vowel = clampf(gr.vowel + 2.0f * q.wander, 0, 4);
@@ -799,9 +837,10 @@ struct ChoirEngine::Impl {
                 hz[0] = lerp(hz[0], std::max(270.0f, steady * 1.04f), q.shut);
                 for (int k = 1; k < kFormants; ++k) a[k] *= 1.0f - 0.95f * q.shut;
             }
+            const float turn = kPi / sr;
             for (int k = 0; k < kFormants; ++k) {
-                const float r = expn(kPi * bw[k] / sr);
-                const float c = cosw(std::min(2.0f, 2.0f * kPi * hz[k] / sr));
+                const float r = expn(bw[k] * turn);
+                const float c = cosw(std::min(2.0f, 2.0f * hz[k] * turn));
                 q.a1[k] = 2.0f * r * c;
                 q.a2[k] = -r * r;
                 /* Peak gain a[k]: a low pass for F1, so the body below it
@@ -847,55 +886,79 @@ struct ChoirEngine::Impl {
         }
     }
 
+    /// Two resonators at once over the tick, added into @p y.
+    static void pair(Singer& q, int k, const float* __restrict u, const float* __restrict v, float* __restrict y)
+    {
+        const float bu = q.b[k], cu = q.a1[k], eu = q.a2[k], bv = q.b[k + 1], cv = q.a1[k + 1], ev = q.a2[k + 1];
+        float p = q.y1[k], o = q.y2[k], r = q.y1[k + 1], w = q.y2[k + 1];
+        for (int i = 0; i < kTick; i += 2) {
+            o = bu * u[i] + eu * o + cu * p;
+            w = bv * v[i] + ev * w + cv * r;
+            y[i] += o + w;
+            p = bu * u[i + 1] + eu * p + cu * o;
+            r = bv * v[i + 1] + ev * r + cv * w;
+            y[i + 1] += p + r;
+        }
+        q.y1[k] = p, q.y2[k] = o, q.y1[k + 1] = r, q.y2[k + 1] = w;
+    }
+
+    /* A stage at a time over the whole tick: all in one loop would need twice
+     * the float registers the board's core has. */
     template <bool Cross>
     void render(Singer& q, int idx, float* __restrict l, float* __restrict r)
     {
-        const float* tab = q.tab;
-        const float* old = q.tabOld;
-        const float gl = q.gl, gr = q.gr, tilt = q.tilt, breath = q.breath;
-        uint32_t ph = q.phase;
-        const uint32_t inc = q.inc;
-        float z = q.z, x1 = q.x1, x2 = q.x2, amp = q.amp;
-        float p0 = q.y1[0], o0 = q.y2[0], p1 = q.y1[1], o1 = q.y2[1], p2 = q.y1[2], o2 = q.y2[2];
-        float p3 = q.y1[3], o3 = q.y2[3], p4 = q.y1[4], o4 = q.y2[4];
-        int np = (noisePos - idx * 9) & 255;
-        for (int i = 0; i < kTick; ++i) {
-            const uint32_t at = ph >> 22;
-            const float f = (float)(ph & 0x3FFFFF) * (1.0f / 4194304.0f);
-            float v = tab[at] + (tab[at + 1] - tab[at]) * f;
-            if (Cross) {
-                const float w = old[at] + (old[at + 1] - old[at]) * f;
-                v = w + (v - w) * ((float)(i + 1) * (1.0f / kTick));
+        float xs[kTick + 2], d[kTick], y[kTick];
+        {
+            const int16_t* tab = q.tab;
+            const int16_t* old = q.tabOld;
+            const float tilt = q.tilt * (1.0f / kFine), keep = 1.0f - q.tilt, breath = q.breath;
+            uint32_t ph = q.phase;
+            const uint32_t inc = q.inc;
+            float z = q.z;
+            const float* air = noise + ((noisePos - idx * 9) & 255);   // its first kTick are there again past the end
+            xs[0] = q.x2;
+            xs[1] = q.x1;
+            for (int i = 0; i < kTick; ++i) {
+                const uint32_t at = ph >> 22;
+                const float f = (float)(ph & 0x3FFFFF) * (1.0f / 4194304.0f);
+                float v = (float)tab[at] + (float)(tab[at + 1] - tab[at]) * f;
+                if (Cross) {
+                    const float w = (float)old[at] + (float)(old[at + 1] - old[at]) * f;
+                    v = w + (v - w) * ((float)(i + 1) * (1.0f / kTick));
+                }
+                ph += inc;
+                z = z * keep + tilt * v;
+                xs[i + 2] = z + breath * air[i];
             }
-            ph += inc;
-            z += tilt * (v - z);
-            const float x = z + breath * noise[np];
-            np = (np + 1) & 255;
-            const float d = x - x2;
-            x2 = x1;
-            x1 = x;
-            const float n0 = q.b[0] * x + q.a1[0] * p0 + q.a2[0] * o0;
-            const float n1 = q.b[1] * d + q.a1[1] * p1 + q.a2[1] * o1;
-            const float n2 = q.b[2] * d + q.a1[2] * p2 + q.a2[2] * o2;
-            const float n3 = q.b[3] * d + q.a1[3] * p3 + q.a2[3] * o3;
-            const float n4 = q.b[4] * d + q.a1[4] * p4 + q.a2[4] * o4;
-            o0 = p0; p0 = n0;
-            o1 = p1; p1 = n1;
-            o2 = p2; p2 = n2;
-            o3 = p3; p3 = n3;
-            o4 = p4; p4 = n4;
-            amp += q.ampStep;
-            const float y = (n0 + n1 + n2 + n3 + n4 + kAir * d) * amp;
-            l[i] += y * gl;
-            r[i] += y * gr;
+            q.phase = ph;
+            q.z = z;
+            q.x2 = xs[kTick];
+            q.x1 = xs[kTick + 1];
         }
-        q.phase = ph;
-        q.z = z;
-        q.x1 = x1;
-        q.x2 = x2;
+        const float* x = xs + 2;
+        {
+            const float b = q.b[4], c = q.a1[4], e = q.a2[4];
+            float p = q.y1[4], o = q.y2[4];
+            for (int i = 0; i < kTick; ++i) {
+                const float u = x[i] - xs[i];
+                d[i] = u;
+                const float n = b * u + e * o + c * p;
+                o = p, p = n;
+                y[i] = n + kAir * u;
+            }
+            q.y1[4] = p, q.y2[4] = o;
+        }
+        pair(q, 0, x, d, y);
+        pair(q, 2, d, d, y);
+        const float gl = q.gl, gr = q.gr, step = q.ampStep;
+        float amp = q.amp;
+        for (int i = 0; i < kTick; ++i) {
+            amp += step;
+            const float v = y[i] * amp;
+            l[i] += v * gl;
+            r[i] += v * gr;
+        }
         q.amp = amp;
-        q.y1[0] = p0; q.y2[0] = o0; q.y1[1] = p1; q.y2[1] = o1; q.y1[2] = p2; q.y2[2] = o2;
-        q.y1[3] = p3; q.y2[3] = o3; q.y1[4] = p4; q.y2[4] = o4;
     }
 
     void tick()
@@ -903,7 +966,8 @@ struct ChoirEngine::Impl {
         readControls();
         groups();
         noisePos = (noisePos + kTick) & 255;
-        for (int i = 0; i < kTick; ++i) noise[(noisePos + i) & 255] = rng.bi();
+        for (int i = 0; i < kTick; ++i) noise[noisePos + i] = rng.bi();
+        if (noisePos == 0) std::memcpy(noise + 256, noise, kTick * sizeof(float));
 
         float l[kTick] = {}, r[kTick] = {};
         for (int i = 0; i < kSingers; ++i) {
@@ -914,11 +978,16 @@ struct ChoirEngine::Impl {
 
         float peak = 0;
         const float dg = 1.0f - 0.35f * wet;
+        float inL[kTick], inR[kTick], wl[kTick], wr[kTick];
         for (int i = 0; i < kTick; ++i) {
-            float wl, wr;
-            const float a = l[i] * norm, b = r[i] * norm;
-            hall.tick(a * 0.35f, b * 0.35f, wl, wr);
-            float ol = a * dg + wl * wet, or_ = b * dg + wr * wet;
+            l[i] *= norm;
+            r[i] *= norm;
+            inL[i] = l[i] * 0.35f;
+            inR[i] = r[i] * 0.35f;
+        }
+        hall.run(inL, inR, wl, wr);
+        for (int i = 0; i < kTick; ++i) {
+            const float ol = l[i] * dg + wl[i] * wet, or_ = r[i] * dg + wr[i] * wet;
             hp[0] += 0.004f * (ol - hp[0]);            // no DC: a high pass at 14 Hz
             hp[1] += 0.004f * (or_ - hp[1]);
             late[0][i] = ol - hp[0];
@@ -935,14 +1004,16 @@ struct ChoirEngine::Impl {
         const float st = (to - limG) * (1.0f / kTick);
         for (int i = 0; i < kTick; ++i) {
             limG += st;
-            upL.push(dry[0][i] * limG, out[4 * i], out[4 * i + 2]);
-            upR.push(dry[1][i] * limG, out[4 * i + 1], out[4 * i + 3]);
+            upL.h[upL.kPast + i] = dry[0][i] * limG;
+            upR.h[upR.kPast + i] = dry[1][i] * limG;
         }
+        upL.run(out);
+        upR.run(out + 1);
         limG = to;
         for (float& v : out) v = clampf(v, -0.98f, 0.98f);
         std::memcpy(dry, late, sizeof dry);
 
-        if ((tickNo & 7) == 0) show();
+        if ((tickNo & 3) == 0) show();
         ++tickNo;
     }
     float needNow = 1;
@@ -977,6 +1048,8 @@ ChoirEngine::ChoirEngine()
 }
 ChoirEngine::~ChoirEngine() = default;
 
+void ChoirEngine::unload() { d_.reset(); }
+
 void ChoirEngine::padDown(int pad, uint8_t velocity)
 {
     std::atomic<uint32_t>& w = pad_[pad & 15];
@@ -1003,7 +1076,7 @@ void ChoirEngine::mouth(int i, Mouth& m) const
 
 void ChoirEngine::onPrepare(uint32_t, uint32_t sampleRate)
 {
-    if (!d_) d_.reset(new (std::nothrow) Impl(*this));
+    if (!d_) d_ = makeFast<Impl>(*this);
     if (!d_) return;
     d_->prepare((float)sampleRate);
     if (!d_->hall.init(d_->sr)) d_.reset();

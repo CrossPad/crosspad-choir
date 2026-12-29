@@ -20,8 +20,8 @@ parallel formant filters (tables for a low and a high voice in
 vibrato and unsteadiness. A singer is never cut, only sent to another note.
 They run at half the output rate; the hall is an eight-line feedback network.
 On an ESP32-S3 with all 24 singing: ~820 instructions a frame (counted in
-QEMU), an estimated 25-30 % of one core. ~110 kB of heap: 41 kB source tables,
-51 kB hall; the hall and the tables can live in PSRAM. Not run on a board yet.
+QEMU). Measured on a rev 2.1 board: 8 % of one core silent, 31 % a chord, 56 % with all 24
+singers (without the mixer around it). 32 kB of internal RAM while open, the 51 kB hall in PSRAM.
 
 ## Build and test
 

@@ -1,6 +1,6 @@
 {
     "name": "crosspad-choir",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "license": "GPL-3.0-or-later",
     "description": "A small choir that sings under the fingers",
     "keywords": [

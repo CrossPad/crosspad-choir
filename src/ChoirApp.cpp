@@ -6,7 +6,9 @@
 // pads' colours follow from one timer.
 
 #include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 #include <crosspad/app/AppRegistrar.hpp>
 #include <crosspad/audio/IFxBus.hpp>
@@ -205,8 +207,15 @@ void onEncoder(lv_event_t* e)
     if (k != LV_KEY_ENTER) turn(k == LV_KEY_RIGHT ? 1 : -1);
 }
 
-/* Nothing to go back to: the one app of its kit. */
-bool onPowerBack(void*) { return true; }
+/* The one app of its kit has nothing to go back to; elsewhere the click closes it. */
+bool onPowerBack(void*)
+{
+#ifdef CHOIR_ONLY_APP
+    return true;
+#else
+    return false;
+#endif
+}
 
 /* Every pad says what it will sing: the bottom row the chords, warm white; the
  * rest in the vowel's colour, the tonic and the notes of the held chord
@@ -300,11 +309,15 @@ void lv_DestroyChoir(lv_obj_t* root)
         s_timer = nullptr;
     }
     if (crosspad::IFxBus* b = bus()) b->detach();
+    /* The render may still be inside its last block; a few later it is not, and
+     * the memory goes before the next app asks for its own. */
+    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    s_engine.unload();
     crosspad_gui::ui_back_remove(s_backToken);
     s_backToken = 0;
     if (lv_indev_t* nav = navEncoder()) lv_indev_restore_group(nav, s_prevGroup);
     if (s_group) {
-        lv_group_delete(s_group);
+        lv_group_delete_deferred(s_group);
         s_group = nullptr;
     }
     s_pushed = false;

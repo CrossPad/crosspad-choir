@@ -28,6 +28,7 @@
 #include "ChoirEngine.hpp"
 #include "ChoirHarmony.hpp"
 #include "ChoirUi.hpp"
+#include "PadTouch.hpp"
 
 using namespace choir;
 
@@ -36,6 +37,13 @@ namespace {
 constexpr const char* kPadLogicName = "Choir";
 constexpr uint32_t kFrameMs = 33;
 constexpr float kTurn = 1.0f / 12.0f;  // a detent of the knob over a held pad
+/* Pads that feel pressure open the mouths; without them (the simulator) the
+ * knob does while a pad is held. */
+#ifdef ESP_PLATFORM
+constexpr bool kKnobOpens = false;
+#else
+constexpr bool kKnobOpens = true;
+#endif
 constexpr int kLearnedHits = 10;       // the hint goes after so many notes, tried or not
 
 ChoirEngine s_engine;                  // lives as long as the firmware: the render may hold it a block after detach
@@ -48,6 +56,7 @@ std::atomic<uint16_t> s_held{0};
 std::atomic<uint8_t> s_finger[16];     // the pads' own pressure
 std::atomic<uint8_t> s_knob{0};        // the knob's, for every held pad
 std::atomic<uint32_t> s_hits{0};
+std::atomic<int> s_pressure[16], s_pan[16];     // as the pad sent them
 
 void press(uint8_t pad)
 {
@@ -78,6 +87,9 @@ public:
         if (velocity == 127 && since > 330) velocity = 92;
 #endif
         s_finger[pad].store(0, std::memory_order_relaxed);
+        s_pressure[pad].store(0, std::memory_order_relaxed);
+        s_pan[pad].store(0, std::memory_order_relaxed);
+        s_engine.setPan(pad, 0);
         press(pad);
         s_held.fetch_or((uint16_t)(1u << pad), std::memory_order_relaxed);
         s_hits.fetch_add(1, std::memory_order_relaxed);
@@ -92,7 +104,24 @@ public:
     void onPadPressure(crosspad::PadManager&, uint8_t pad, uint8_t pressure) override
     {
         if (pad > 15 || !(s_held.load(std::memory_order_relaxed) & (1u << pad))) return;
-        s_finger[pad].store((uint8_t)(pressure < 127 ? pressure * 2 : 255), std::memory_order_relaxed);   // pads send 0..127
+        s_pressure[pad].store(pressure, std::memory_order_relaxed);
+        touch(pad);
+    }
+    void onPadPan(crosspad::PadManager&, uint8_t pad, int8_t pan) override
+    {
+        if (pad > 15 || !(s_held.load(std::memory_order_relaxed) & (1u << pad))) return;
+        s_pan[pad].store(pan, std::memory_order_relaxed);
+        touch(pad);
+    }
+
+private:
+    /* Harder: the mouths open. A side of the pad: a darker or a brighter
+     * vowel, this pad's voices only. */
+    static void touch(uint8_t pad)
+    {
+        const PadTouch t = PadTouch::from(s_pressure[pad].load(std::memory_order_relaxed), s_pan[pad].load(std::memory_order_relaxed));
+        s_finger[pad].store((uint8_t)(255 * t.force), std::memory_order_relaxed);
+        s_engine.setPan(pad, t.lean);
         press(pad);
     }
 };
@@ -138,7 +167,7 @@ float step01(float v, float d)
 
 void turn(int d)
 {
-    if (s_held.load(std::memory_order_relaxed)) {
+    if (kKnobOpens && s_held.load(std::memory_order_relaxed)) {
         s_opened = true;
         s_ui.opening = true;
         if (!s_openWay) s_openWay = d > 0 ? 1 : -1;
@@ -250,7 +279,7 @@ void frame(lv_timer_t*)
     for (int i = 0; i < kGroups; ++i) s_engine.mouth(i, m[i]);
     s_ui.chordPad = s_engine.chordPad();
     s_ui.bassPad = s_engine.bassPad();
-    s_ui.hint = s_opened || s_hits.load(std::memory_order_relaxed) > kLearnedHits ? nullptr : "HOLD A PAD + TURN THE KNOB";
+    s_ui.hint = s_opened || s_hits.load(std::memory_order_relaxed) > kLearnedHits ? nullptr : kKnobOpens ? "HOLD A PAD + TURN THE KNOB" : "HOLD A PAD, PRESS HARDER";
     uiFrame(s_ui, m);
 
     crosspad::PadManager& pm = crosspad::getPadManager();

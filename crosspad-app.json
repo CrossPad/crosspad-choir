@@ -1,7 +1,7 @@
 {
   "name": "Choir",
   "id": "choir",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A small choir that sings under the fingers: hold a pad and voices sing it, press harder and the mouth opens from u to i; the bottom row is four chords whose parts walk to the nearest note, the rest solo voices in key; synthesised, no samples",
   "category": "audio",
   "icon": "choir.png",
@@ -19,6 +19,7 @@
     "crosspad-gui": ">=2.26.0,<3.0.0"
   },
   "changelog": [
+    "0.3.0: the knob changes the setting with pads held too; left/right on a pad: a darker or a brighter vowel; strength read from both cells of a pad; 5 dB quieter",
     "0.2.0: runs on the board: a voice a stage at a time, tables of 16 bits in the internal RAM (31-56 % of a core by itself, was 58-107 %); also in the synth kit",
     "0.1.0: first version, a prototype for the PC simulator"
   ]

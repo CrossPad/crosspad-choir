@@ -20,6 +20,8 @@ constexpr int kTable = 1024;
 constexpr int kTables = 10;            // half an octave each, from MIDI 36 up
 constexpr int kHarm = 24;              // harmonics the loudness estimate looks at
 constexpr float kAir = 0.05f;          // past the filters: the breath above the formants
+constexpr float kOut = 0.5f;           // four full voices leave the headphones room
+constexpr float kCeiling = 0.50f;      // the limiter's
 constexpr float kDen = 1e-18f;
 constexpr float kFine = 4096.0f;       // the source tables' steps to 1; their peak stays under 8
 
@@ -117,7 +119,7 @@ struct Group {
     int pad = -1;                      // whose pressure opens the mouth
     float midi = 60;
     float loud = 0.8f, loudS = 0.8f;
-    float vowel = 1.7f, effort = 0;
+    float vowel = 1.7f, effort = 0, side = 0;
     float age = 0, off = 10.0f;        // s since the hit / since the release
     uint16_t hits = 0;
     int n = 0;
@@ -682,7 +684,11 @@ struct ChoirEngine::Impl {
             /* Left alone, a held note opens and swells a little by itself. */
             const float bloom = q.gate ? clampf((q.age - 0.25f) / 1.6f, 0, 1) : 0;
             const float open = std::min(4.0f, base + 0.35f * bloom);
-            const float v = open + (4.0f - open) * p;
+            /* Pressure goes over half of what is left to the widest vowel: at
+             * the hardest press the vowel that is set still makes a difference. */
+            const float side = q.pad < 0 || !q.gate ? q.side : clampf(e.pan_[q.pad].load(std::memory_order_relaxed), -1, 1);
+            q.side += (side - q.side) * (1.0f - expn(dt / 0.045f));
+            const float v = clampf(open + 0.6f * (4.0f - open) * p + 1.8f * q.side, 0, 4);
             q.moves = std::fabs(v - q.vowel) > 0.05f;
             q.vowel += (v - q.vowel) * (1.0f - expn(dt / 0.05f));
             const float l = q.loud * (1.0f + 0.12f * bloom) * (1.0f + 0.45f * q.effort);
@@ -977,7 +983,7 @@ struct ChoirEngine::Impl {
         }
 
         float peak = 0;
-        const float dg = 1.0f - 0.35f * wet;
+        const float dg = kOut * (1.0f - 0.35f * wet), wg = kOut * wet;
         float inL[kTick], inR[kTick], wl[kTick], wr[kTick];
         for (int i = 0; i < kTick; ++i) {
             l[i] *= norm;
@@ -987,7 +993,7 @@ struct ChoirEngine::Impl {
         }
         hall.run(inL, inR, wl, wr);
         for (int i = 0; i < kTick; ++i) {
-            const float ol = l[i] * dg + wl[i] * wet, or_ = r[i] * dg + wr[i] * wet;
+            const float ol = l[i] * dg + wl[i] * wg, or_ = r[i] * dg + wr[i] * wg;
             hp[0] += 0.004f * (ol - hp[0]);            // no DC: a high pass at 14 Hz
             hp[1] += 0.004f * (or_ - hp[1]);
             late[0][i] = ol - hp[0];
@@ -997,7 +1003,7 @@ struct ChoirEngine::Impl {
 
         /* A limiter that sees one tick ahead: dry[] is the tick before, and
          * the gain walks to what this one needs while that one goes out. */
-        const float need = peak > 0.80f ? 0.80f / peak : 1.0f;
+        const float need = peak > kCeiling ? kCeiling / peak : 1.0f;
         const float ready = std::min(need, needNow);
         needNow = need;
         const float to = std::min(ready, limG + (1.0f - limG) * dt / 0.15f);
@@ -1044,6 +1050,7 @@ ChoirEngine::ChoirEngine()
 {
     for (auto& p : pad_) p.store(0, std::memory_order_relaxed);
     for (auto& p : press_) p.store(0, std::memory_order_relaxed);
+    for (auto& p : pan_) p.store(0, std::memory_order_relaxed);
     for (auto& p : partMidi_) p.store(0, std::memory_order_relaxed);
 }
 ChoirEngine::~ChoirEngine() = default;

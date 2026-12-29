@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "ChoirEngine.hpp"
+#include "PadTouch.hpp"
 #include "ChoirHarmony.hpp"
 
 #include <algorithm>
@@ -119,7 +120,7 @@ TEST_CASE("a press and release inside one block is still a syllable")
     r.e.padDown(6, 100);
     r.e.padUp(6);
     r.go(1.5);
-    REQUIRE(dB(r.rms(0.13, 0.23)) > -24);
+    REQUIRE(dB(r.rms(0.13, 0.23)) > -30);
     REQUIRE(dB(r.rms(1.3, 1.5)) < -60);
 }
 
@@ -212,12 +213,12 @@ TEST_CASE("one pad or sixteen: about as loud, never past full scale")
         const double l = dB(r.rms(0.8, 3.0));
         quiet = std::min(quiet, l);
         loud = std::max(loud, l);
-        REQUIRE(r.peak() < 0.95f);
+        REQUIRE(r.peak() < 0.6f);
     }
     WARN("RMS " << quiet << " .. " << loud << " dBFS");
     REQUIRE(loud - quiet < 4.0);
-    REQUIRE(quiet > -18.0);
-    REQUIRE(loud < -12.0);
+    REQUIRE(quiet > -24.0);
+    REQUIRE(loud < -15.0);
 }
 
 TEST_CASE("every vowel, note and choir at one level")
@@ -239,6 +240,29 @@ TEST_CASE("every vowel, note and choir at one level")
     REQUIRE(loud - quiet < 9.0);
 }
 
+TEST_CASE("the finger's side: that pad's vowel goes darker or brighter, back in the middle it is as it was, also at full pressure")
+{
+    for (int press : {0, 255}) {
+        Run r;
+        r.e.padDown(6, 90);
+        r.e.padDown(8, 90);
+        r.e.setPressure(6, (uint8_t)press);
+        r.go(2.5);
+        const auto vowel = [&](int g) { Mouth m; r.e.mouth(g, m); return m.vowel; };
+        const float mid = vowel(6), other = vowel(8);
+        r.e.setPan(6, -1);
+        r.go(0.5);
+        CHECK(vowel(6) < mid - 1.0f);
+        r.e.setPan(6, 1);
+        r.go(0.5);
+        CHECK(vowel(6) > mid + 0.6f);
+        r.e.setPan(6, 0);
+        r.go(0.5);
+        CHECK(std::fabs(vowel(6) - mid) < 0.05f);
+        CHECK(std::fabs(vowel(8) - other) < 0.05f);
+    }
+}
+
 TEST_CASE("nothing clicks: vowel, pressure, chord, key, choir, stolen singers, release")
 {
     const auto check = [](const char* what, Run& r, double at) {
@@ -253,6 +277,7 @@ TEST_CASE("nothing clicks: vowel, pressure, chord, key, choir, stolen singers, r
     };
     { Run r; start(r); r.e.setVowel(1); r.go(1); check("vowel up", r, 1.5); r.e.setVowel(0); r.go(1); check("vowel down", r, 2.5); }
     { Run r; start(r); r.e.setPressure(0, 255); r.e.setPressure(6, 255); r.go(1); check("pressure", r, 1.5); }
+    { Run r; start(r); r.e.setPan(0, 1); r.e.setPan(6, -1); r.go(1); check("rolled to a side", r, 1.5); }
     { Run r; start(r); r.e.padDown(1, 90); r.go(1); check("chord", r, 1.5); r.e.padUp(1); r.go(1); check("chord back", r, 2.5); }
     { Run r; start(r); r.e.setKey(7, 1); r.go(1); check("key", r, 1.5); }
     { Run r; start(r); r.e.setSize(5); r.go(1); check("choir", r, 1.5); }
@@ -295,6 +320,22 @@ TEST_CASE("a minute of wild play: finite, in range, no DC")
         dc += v;
     }
     REQUIRE(finite);
-    REQUIRE(r.peak() < 0.95f);
+    REQUIRE(r.peak() < 0.6f);
     REQUIRE(std::fabs(dc / (double)r.all.size()) < 0.001);
+}
+
+TEST_CASE("a finger: as strong on an edge as in the middle, a side only when it has one")
+{
+    // A pad's own numbers, one press getting harder on the right edge.
+    const PadTouch edge = PadTouch::from(54, 63), mid = PadTouch::from(94, 53), firm = PadTouch::from(114, 14);
+    CHECK(edge.lean > 0.8f);
+    CHECK(mid.lean < edge.lean);
+    CHECK(firm.lean == 0);
+    CHECK(edge.force > 0.7f);
+    CHECK(mid.force >= edge.force);
+    CHECK(firm.force == 1);
+    CHECK(PadTouch::from(54, -64).lean < -0.8f);
+    CHECK(PadTouch::from(20, 0).lean == 0);
+    CHECK(PadTouch::from(0, 0).force == 0);
+    CHECK(PadTouch::from(127, 63).lean <= 1);
 }

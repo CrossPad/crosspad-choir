@@ -5,6 +5,7 @@ a prototype for the PC simulator. Everything is synthesised, no samples.
 
 1. **Hold a pad**: voices sing it. The bottom row is four chords, the twelve above are solo notes, all in key.
 2. **Press harder**: the mouth opens, u - o - a - e - i. No pressure at hand? **Turn the knob while a pad is held.**
+   Press on the pad's left or right: a darker or a brighter vowel.
 3. **Go from chord to chord** and the parts walk to the nearest notes. Hold one chord pad and add another: the bass stays on the first.
 4. **Hit fast** and hard: ba, da, ba, da. Medium and fast: ma. Softly: a hum that opens.
 5. **Turn the knob** with no pad held: the setting; push = the next one (VOWEL, SIZE, HALL, KEY); hold it = the next scale. A finger drawn across the screen is the vowel too.
@@ -40,4 +41,5 @@ GPL-3.0-or-later.
 
 ## Changelog
 
+- **0.3.0**: left/right on a pad, the knob with pads held, quieter
 - **0.1.0**: first version

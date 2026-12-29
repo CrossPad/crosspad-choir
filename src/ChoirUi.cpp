@@ -312,7 +312,7 @@ void uiFrame(const UiState& s, const Mouth m[kGroups])
     char l[24] = "", c[24] = "", r[24] = "";
     float at = -1;
     if (vowels) {
-        at = s.vowel + (1.0f - s.vowel) * s.open;
+        at = s.vowel + 0.6f * (1.0f - s.vowel) * s.open;
     } else if (edit) {
         switch (s.param) {
         case Param::Size:

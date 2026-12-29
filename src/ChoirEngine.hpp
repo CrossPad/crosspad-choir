@@ -49,6 +49,8 @@ public:
     void padUp(int pad);
     /// 0..255: opens the mouth.
     void setPressure(int pad, uint8_t p) { press_[pad & 15].store(p, std::memory_order_relaxed); }
+    /// -1..1, the finger rolled to the pad's left or right: a darker or a brighter vowel.
+    void setPan(int pad, float p) { pan_[pad & 15].store(p, std::memory_order_relaxed); }
     /// The vowel sung without pressure: 0 = u .. 1 = i.
     void setVowel(float v) { vowel_.store(v, std::memory_order_relaxed); }
     void setSize(int s) { size_.store(s, std::memory_order_relaxed); }
@@ -75,6 +77,7 @@ private:
     struct Impl;
     std::atomic<uint32_t> pad_[16];    // press count << 8 | velocity << 1 | down
     std::atomic<uint8_t> press_[16];
+    std::atomic<float> pan_[16];
     std::atomic<float> vowel_{0.42f}, hall_{0.45f};
     std::atomic<int> size_{3};
     std::atomic<uint16_t> key_{0};

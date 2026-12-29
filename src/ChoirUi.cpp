@@ -3,6 +3,8 @@
 
 #include "ChoirHarmony.hpp"
 
+#include "crosspad-gui/components/touch_gesture.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -249,6 +251,7 @@ lv_obj_t* uiCreate(lv_obj_t* parent, const UiEvents& ev)
     lv_obj_set_size(U.stage, W, H);
     lv_obj_add_flag(U.stage, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(U.stage, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_add_flag(U.stage, crosspad_gui::kDragsHorizontal);   // the vowel's, not the back swipe
     lv_obj_add_event_cb(U.stage, stageDraw, LV_EVENT_DRAW_MAIN, nullptr);
     lv_obj_add_event_cb(U.stage, stageTouch, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(U.stage, stageTouch, LV_EVENT_PRESSING, nullptr);

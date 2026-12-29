@@ -90,7 +90,7 @@ public:
     void onPadPressure(crosspad::PadManager&, uint8_t pad, uint8_t pressure) override
     {
         if (pad > 15 || !(s_held.load(std::memory_order_relaxed) & (1u << pad))) return;
-        s_finger[pad].store(pressure, std::memory_order_relaxed);
+        s_finger[pad].store((uint8_t)(pressure < 127 ? pressure * 2 : 255), std::memory_order_relaxed);   // pads send 0..127
         press(pad);
     }
 };

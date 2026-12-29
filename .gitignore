@@ -1,0 +1,3 @@
+tests/build/
+*.wav
+__pycache__/

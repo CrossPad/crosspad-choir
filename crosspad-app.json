@@ -1,0 +1,23 @@
+{
+  "name": "Choir",
+  "id": "choir",
+  "version": "0.1.0",
+  "description": "A small choir that sings under the fingers: hold a pad and voices sing it, press harder and the mouth opens from u to i; the bottom row is four chords whose parts walk to the nearest note, the rest solo voices in key; synthesised, no samples",
+  "category": "audio",
+  "icon": "choir.png",
+  "component_path": "components/crosspad-choir",
+  "kits": [
+    "choir"
+  ],
+  "platforms": [
+    "esp-idf",
+    "pc"
+  ],
+  "requires": {
+    "crosspad-core": ">=2.65.0,<3.0.0",
+    "crosspad-gui": ">=2.26.0,<3.0.0"
+  },
+  "changelog": [
+    "0.1.0: first version, a prototype for the PC simulator"
+  ]
+}

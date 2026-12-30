@@ -1,7 +1,8 @@
 # Choir
 
-A small choir that sings under your fingers. The one app of the **choir** kit;
-a prototype for the PC simulator. Everything is synthesised, no samples.
+A small choir that sings under your fingers. Part of the **CrossPad Synth**
+firmware kit (`synth`), with Wire, Acid and Drift. Everything is synthesised,
+no samples.
 
 1. **Hold a pad**: voices sing it. The bottom row is four chords, the twelve above are solo notes, all in key.
 2. **Press harder**: the mouth opens, u - o - a - e - i. No pressure at hand? **Turn the knob while a pad is held.**
@@ -31,15 +32,15 @@ cmake -S tests -B tests/build -DCROSSPAD_CORE_DIR=<crosspad-core> && cmake --bui
 tests/build/choir_render tools/demo.score demo.wav
 ```
 
-## Missing
+## Not there
 
-Nothing is saved between starts, no recording, no MIDI out, no live view on a
-computer. Consonants are b, d and m only. The vowel tables, the levels and the
-hall were set by measurement, not by ear.
+No recording, no MIDI out, no live view on a computer. Consonants are b, d and
+m only.
 
 GPL-3.0-or-later.
 
 ## Changelog
 
+- **0.4.0**: the settings are kept
 - **0.3.0**: left/right on a pad, the knob with pads held, quieter
 - **0.1.0**: first version

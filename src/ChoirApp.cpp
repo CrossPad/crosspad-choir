@@ -16,6 +16,7 @@
 #include <crosspad/pad/IPadLogicHandler.hpp>
 #include <crosspad/pad/PadManager.hpp>
 #include <crosspad/platform/PlatformServices.hpp>
+#include <crosspad/settings/IKeyValueStore.hpp>
 
 #include "crosspad-gui/components/app_icon.h"
 #include "crosspad-gui/components/encoder_accel.h"
@@ -149,6 +150,57 @@ void apply()
     s_engine.setKey(s_ui.key, s_ui.scale);
 }
 
+/* What the knob and the screen have set, kept: written once it has stood still a while. */
+constexpr const char* kNs = "choir";
+constexpr uint32_t kSaveAfterMs = 2000;
+struct Kept {
+    int vowel = 0, hall = 0;       // hundredths
+    int size = 0, key = 0, scale = 0;
+    bool operator==(const Kept& o) const
+    {
+        return vowel == o.vowel && hall == o.hall && size == o.size && key == o.key && scale == o.scale;
+    }
+};
+Kept s_kept, s_seen;
+uint32_t s_seenAt = 0;
+
+Kept settings()
+{
+    return {(int)(s_ui.vowel * 100.0f + 0.5f), (int)(s_ui.hall * 100.0f + 0.5f), s_ui.size, s_ui.key, s_ui.scale};
+}
+
+void restore()
+{
+    crosspad::IKeyValueStore* kv = crosspad::getPlatformServices().kvStore;
+    if (kv && kv->readBool(kNs, "saved", false)) {
+        s_ui.vowel = (float)LV_CLAMP(0, (int)kv->readI32(kNs, "vowel", 42), 100) / 100.0f;
+        s_ui.hall = (float)LV_CLAMP(0, (int)kv->readI32(kNs, "hall", 45), 100) / 100.0f;
+        s_ui.size = LV_CLAMP(0, (int)kv->readI32(kNs, "size", 3), kSizes - 1);
+        s_ui.key = LV_CLAMP(0, (int)kv->readI32(kNs, "key", 0), 11);
+        s_ui.scale = LV_CLAMP(0, (int)kv->readI32(kNs, "scale", 0), kScales - 1);
+    }
+    s_kept = s_seen = settings();
+}
+
+void keep(bool now)
+{
+    const Kept k = settings();
+    if (!(k == s_seen)) {
+        s_seen = k;
+        s_seenAt = lv_tick_get();
+    }
+    if (k == s_kept || (!now && lv_tick_elaps(s_seenAt) < kSaveAfterMs)) return;
+    s_kept = k;
+    crosspad::IKeyValueStore* kv = crosspad::getPlatformServices().kvStore;
+    if (!kv) return;
+    kv->saveI32(kNs, "vowel", k.vowel);
+    kv->saveI32(kNs, "hall", k.hall);
+    kv->saveI32(kNs, "size", k.size);
+    kv->saveI32(kNs, "key", k.key);
+    kv->saveI32(kNs, "scale", k.scale);
+    kv->saveBool(kNs, "saved", true);
+}
+
 void setKnob(float open)
 {
     s_ui.open = open < 0 ? 0 : open > 1 ? 1 : open;
@@ -268,6 +320,7 @@ uint32_t padColor(int i, const Mouth m[kGroups])
 
 void frame(lv_timer_t*)
 {
+    keep(false);
     const uint32_t now = lv_tick_get();
     if (s_held.load(std::memory_order_relaxed)) s_lastHeld = now;
     else if (now - s_lastHeld > 400 && (s_ui.opening || s_ui.open > 0)) {
@@ -293,6 +346,7 @@ void frame(lv_timer_t*)
 
 lv_obj_t* lv_CreateChoir(lv_obj_t* parent, App*)
 {
+    restore();
     apply();
     if (crosspad::IFxBus* b = bus()) {
         for (int s = 0; s < (int)crosspad::FxSource::Count; ++s) b->setSend((crosspad::FxSource)s, 0.0f);
@@ -337,6 +391,7 @@ void lv_DestroyChoir(lv_obj_t* root)
         lv_timer_delete(s_timer);
         s_timer = nullptr;
     }
+    keep(true);
     if (crosspad::IFxBus* b = bus()) b->detach();
     /* The render may still be inside its last block; a few later it is not, and
      * the memory goes before the next app asks for its own. */

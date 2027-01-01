@@ -41,6 +41,7 @@ GPL-3.0-or-later.
 
 ## Changelog
 
+- **0.4.1**: opening it again is silent
 - **0.4.0**: the settings are kept
 - **0.3.0**: left/right on a pad, the knob with pads held, quieter
 - **0.1.0**: first version

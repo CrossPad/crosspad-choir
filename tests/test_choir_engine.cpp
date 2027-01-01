@@ -102,6 +102,55 @@ TEST_CASE("silent until a pad, silent again after")
     REQUIRE(dB(r.rms(11.0, 11.5)) < -80);
 }
 
+TEST_CASE("closed and opened again: silent, and the next press sings once")
+{
+    /* The app keeps one engine for the firmware's life and drops its sound
+     * state at each close; the pads' press counts outlive that. */
+    Run r(44100, 0.45f);
+    for (int p = 0; p < 16; ++p) r.e.padDown(p, 100);
+    r.go(0.3);
+    REQUIRE(r.peak() > 0.01f);
+    for (int p = 0; p < 16; ++p) r.e.padUp(p);
+    r.go(0.5);
+    r.e.unload();
+    r.e.padDown(5, 100);               // a press while closed is nobody's note
+    r.e.padUp(5);
+    r.e.onPrepare(64, 44100);
+    r.all.clear();
+    r.go(2.0);
+    REQUIRE(r.peak() < 1e-6f);
+    Mouth m;
+    for (int i = 0; i < kGroups; ++i) {
+        r.e.mouth(i, m);
+        REQUIRE(m.hits == 0);
+    }
+
+    r.e.padDown(8, 100);
+    r.go(1.0);
+    REQUIRE(r.rms(2.5, 3.0) > 0.02);
+    r.e.mouth(8, m);
+    REQUIRE(m.hits == 1);
+    r.e.padUp(8);
+    r.go(10.0);
+    REQUIRE(dB(r.rms(12.5, 13.0)) < -80);
+}
+
+TEST_CASE("held through a close: not sung at the reopening, released without a sound")
+{
+    Run r(44100, 0.0f);
+    r.e.padDown(1, 100);
+    r.e.padDown(9, 100);
+    r.go(0.3);
+    r.e.unload();
+    r.e.onPrepare(64, 44100);
+    r.all.clear();
+    r.go(0.5);
+    r.e.padUp(1);
+    r.e.padUp(9);
+    r.go(0.5);
+    REQUIRE(r.peak() < 1e-6f);
+}
+
 TEST_CASE("the output does not depend on the block size")
 {
     Run a, b;

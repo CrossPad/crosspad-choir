@@ -345,6 +345,13 @@ struct ChoirEngine::Impl {
         std::memset(voiced, 0, sizeof voiced);
         nHeld = 0;
         hallNow = -1;
+        /* The press counts belong to the engine and outlive this state: what
+         * was played before is not a new hit, and a pad held across the gap
+         * waits for its next press. */
+        for (int p = 0; p < 16; ++p) {
+            seen[p] = e.pad_[p].load(std::memory_order_acquire) >> 8;
+            down[p] = false;
+        }
     }
 
     /* One period of the glottal flow's derivative: the folds open for 62 % of

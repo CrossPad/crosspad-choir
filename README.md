@@ -1,7 +1,8 @@
 # Choir
 
 A small choir that sings under your fingers. Part of the **CrossPad Synth**
-firmware kit (`synth`), with Wire, Acid and Drift. Everything is synthesised,
+firmware kit (`synth`), with Wire, Acid and Drift, and a kit of its own
+(`choir`). Everything is synthesised,
 no samples.
 
 1. **Hold a pad**: voices sing it. The bottom row is four chords, the twelve above are solo notes, all in key.

@@ -21,6 +21,8 @@
 #include "crosspad-gui/components/app_icon.h"
 #include "crosspad-gui/components/encoder_accel.h"
 #include "crosspad-gui/components/power_gesture.h"
+#include "crosspad-gui/components/ui_modal.h"
+#include "crosspad-gui/fw/IFwViewService.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad-gui/widgets/gui_helpers.h"
 
@@ -288,10 +290,18 @@ void onEncoder(lv_event_t* e)
     if (k != LV_KEY_ENTER) turn(k == LV_KEY_RIGHT ? 1 : -1);
 }
 
-/* The one app of its kit has nothing to go back to; elsewhere the click closes it. */
+/* In a kit with a home screen the click closes the app; alone in its own there
+ * is only the launcher to go back to. */
 bool onPowerBack(void*)
 {
 #ifdef CHOIR_ONLY_APP
+    ui_modal_confirm("Leave Choir", "Leave Choir and restart the CrossPad?", "Leave", "Cancel",
+                     [](bool yes, void*) {
+                         if (!yes) return;
+                         keep(true);
+                         crosspad_gui::fwViewService().flowSwitchAndRestart(true);
+                     },
+                     nullptr, nullptr);
     return true;
 #else
     return false;
